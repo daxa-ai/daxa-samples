@@ -34,8 +34,8 @@ The gateway and direct routes have separate OAuth sessions.
 
 ## Department routing
 
-Set the department users and groups in `.env` to match your deployment.
-The shared deployment profile sends the selected group to both DAXA gateways.
-It also sends the configured department user on Safe Agent requests. DAXA
-resolves the effective identity and applies the policies configured for that
-identity. Synced group memberships can take precedence over request headers.
+Assign each department an active DAXA user with membership in the corresponding
+policy group. Set those users and groups in `.env`. The shared deployment
+profile sends both the configured user and group to each gateway. If the user
+field is blank, each gateway uses its default identity. A group header alone
+does not reliably select department policies across both gateways.

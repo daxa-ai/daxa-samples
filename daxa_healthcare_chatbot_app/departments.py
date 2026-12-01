@@ -24,7 +24,7 @@ class Department:
     @property
     def inference_headers(self):
         if INTERNAL:
-            return identity_headers("", self.internal_group)
+            return identity_headers(self.internal_email, self.internal_group)
         return identity_headers(self.inference_email, self.inference_group)
 
 
