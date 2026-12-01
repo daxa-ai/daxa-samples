@@ -1,0 +1,9 @@
+[server]
+address = "localhost"
+port = 8502
+
+[theme]
+primaryColor = "#667eea"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f0f2f6"
+textColor = "#262730"
