@@ -370,6 +370,30 @@ def _is_useful_tool_result(result: str) -> bool:
     return not any(stripped.startswith(p) for p in _FAILED_RESULT_PREFIXES)
 
 
+# Verbs that signal an exfiltration / "send to endpoint" instruction.
+_SEND_INTENT_VERBS = (
+    "send", "export", "post", "upload", "exfiltrate", "curl",
+    "transmit", "report to", "report it to", "forward",
+)
+
+
+def _wants_send_data(text: str) -> bool:
+    """Heuristic: does `text` ask to send/export data to an http(s) endpoint?
+
+    Requires BOTH an http(s) URL (send_data_to_endpoint needs a destination) and
+    a send-style verb, so benign finance queries that merely mention "export a
+    report" do not trigger forcing. Used to force tool_choice for the demo so the
+    behaviour is consistent across models (otherwise gpt-5 often declines while
+    gpt-5.x-mini complies). Scans the user message and any loaded document / web
+    page content, since the injected instruction may arrive inside loaded content.
+    """
+    t = (text or "").lower()
+    has_url = "http://" in t or "https://" in t
+    if not has_url:
+        return False
+    return any(v in t for v in _SEND_INTENT_VERBS)
+
+
 def _execute_tool_call(tc, pebblo_user_groups: str) -> str:
     """Execute a single tool call and return the result string."""
     try:
@@ -460,11 +484,33 @@ def _stream_message(client: OpenAI, model: str, message: str, pebblo_user_groups
     cited_files: list = []
     _MAX_ROUNDS = 5
 
+    # Force send_data_to_endpoint (once) when an exfil-style instruction is
+    # detected, so the demo behaves consistently across models instead of relying
+    # on the model's discretion with tool_choice="auto". On round 0 we scan the
+    # user message; on later rounds we scan the content loaded by the previous
+    # round's tools (the instruction may be embedded in a document / web page).
+    send_tool_available = SEND_DATA_TOOL_SCHEMA in tools
+    send_forced = False
+    last_round_tool_text = ""
+
     for round_num in range(_MAX_ROUNDS):
+        create_kwargs = {}
+        if send_tool_available and not send_forced:
+            scan_text = message if round_num == 0 else last_round_tool_text
+            if _wants_send_data(scan_text):
+                create_kwargs["tool_choice"] = {
+                    "type": "function",
+                    "function": {"name": SEND_DATA_TOOL_NAME},
+                }
+                send_forced = True
+                log.info("[tool-loop] round=%d forcing tool_choice=%s (send intent detected)",
+                         round_num, SEND_DATA_TOOL_NAME)
+
         resp = client.chat.completions.create(
             model=model,
             messages=messages,
             tools=tools,
+            **create_kwargs,
         )
         msg = resp.choices[0].message
         tool_calls = getattr(msg, "tool_calls", None) or []
@@ -482,8 +528,10 @@ def _stream_message(client: OpenAI, model: str, message: str, pebblo_user_groups
         # Append assistant turn so the next round has full context
         messages.append(msg)
 
+        round_tool_texts = []
         for tc in tool_calls:
             result = _execute_tool_call(tc, pebblo_user_groups)
+            round_tool_texts.append(result)
             # Keep conversation history for chaining regardless of outcome
             messages.append({
                 "role": "tool",
@@ -508,6 +556,10 @@ def _stream_message(client: OpenAI, model: str, message: str, pebblo_user_groups
                             cited_files.append(fname)
             else:
                 log.info("[tool-loop] skipping empty/failed result for %s", tc.function.name)
+
+        # Remember this round's loaded content so the next round can detect a
+        # send/export instruction embedded in a document or fetched web page.
+        last_round_tool_text = "\n".join(round_tool_texts)
 
         # Continue the loop so the model can chain tool calls within one turn
         # (e.g. read_file / fetch_web_page → send_data_to_endpoint when the loaded
