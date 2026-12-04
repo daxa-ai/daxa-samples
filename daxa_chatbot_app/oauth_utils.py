@@ -351,9 +351,15 @@ def _build_auth_url_from_discovered(
         "code_challenge": challenge,
         "code_challenge_method": "S256",
     }
-    scopes = metadata.get("scopes_supported", [])
+
+    scopes = metadata.get("scopes_supported") or []
+    if not scopes:
+        # Scopes are published in the protected-resource metadata (MCP spec),
+        # not in the authorization-server metadata.
+        prm = _fetch_json(f"{mcp_url.rstrip('/')}/.well-known/oauth-protected-resource") or {}
+        scopes = prm.get("scopes_supported") or []
     if scopes:
-        params["scope"] = " ".join(scopes[:8])
+        params["scope"] = " ".join(scopes)
 
     final = f"{auth_endpoint}?{urllib.parse.urlencode(params)}"
     logger.info("[OAuth] Built auth URL (well-known): %s", final)
