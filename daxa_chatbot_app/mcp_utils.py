@@ -142,7 +142,7 @@ def build_mcp_servers(
     if a_url:
         servers["atlassian"] = {
             "url": a_url,
-            "transport": "sse",
+            "transport": "streamable_http",
             "headers": _headers_for(atlassian_api_key or ATLASSIAN_API_KEY, atlassian_token),
         }
 
